@@ -42,9 +42,9 @@ impl Gender {
 }
 
 #[derive(Debug)]
-struct Entry {
-    name: String,
-    weight: f64,
+pub(crate) struct Entry {
+    pub(crate) name: String,
+    pub(crate) weight: f64,
 }
 
 #[derive(Debug)]
@@ -200,14 +200,17 @@ impl Dataset {
     }
 }
 
-fn uniform_choice<'a, R: Rng + ?Sized>(candidates: &[&'a Entry], rng: &mut R) -> Option<&'a Entry> {
+pub(crate) fn uniform_choice<'a, R: Rng + ?Sized>(
+    candidates: &[&'a Entry],
+    rng: &mut R,
+) -> Option<&'a Entry> {
     if candidates.is_empty() {
         return None;
     }
     Some(candidates[rng.random_range(0..candidates.len())])
 }
 
-fn weighted_choice<'a, R: Rng + ?Sized>(
+pub(crate) fn weighted_choice<'a, R: Rng + ?Sized>(
     candidates: &[&'a Entry],
     rng: &mut R,
 ) -> Option<&'a Entry> {

@@ -3,19 +3,28 @@ use std::collections::HashSet;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use name_generator::{API_KEY_HEADER, app, data::Dataset};
+use name_generator::{API_KEY_HEADER, Data, app};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const KEY: &str = "test-key";
 
 async fn send(body: &str, content_type: &str, api_key: Option<&str>) -> (StatusCode, Value) {
-    let mut req = Request::post("/names").header(header::CONTENT_TYPE, content_type);
+    send_to("/names", body, content_type, api_key).await
+}
+
+async fn send_to(
+    path: &str,
+    body: &str,
+    content_type: &str,
+    api_key: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut req = Request::post(path).header(header::CONTENT_TYPE, content_type);
     if let Some(key) = api_key {
         req = req.header(API_KEY_HEADER, key);
     }
     let req = req.body(Body::from(body.to_owned())).unwrap();
-    let res = app(Dataset::embedded(), KEY.into())
+    let res = app(Data::embedded(), KEY.into())
         .oneshot(req)
         .await
         .unwrap();
@@ -178,4 +187,57 @@ async fn weighted_flag() {
         assert_eq!(status, StatusCode::OK, "{weighted}: {body}");
         assert_eq!(names(&body).len(), 5);
     }
+}
+
+async fn post_surnames(body: Value) -> (StatusCode, Value) {
+    send_to(
+        "/surnames",
+        &body.to_string(),
+        "application/json",
+        Some(KEY),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn surnames_distinct_and_forbidden() {
+    for weighted in [true, false] {
+        let (status, body) = post_surnames(json!({
+            "count": 100,
+            "forbidden": ["SMITH", "jones"],
+            "weighted": weighted,
+        }))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got: Vec<&str> = body["surnames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap())
+            .collect();
+        assert_eq!(got.len(), 100);
+        assert_eq!(got.iter().collect::<HashSet<_>>().len(), 100);
+        assert!(!got.contains(&"Smith") && !got.contains(&"Jones"));
+    }
+}
+
+#[tokio::test]
+async fn surnames_invalid_bodies() {
+    for body in [
+        json!({}),
+        json!({"count": 0}),
+        json!({"count": 101}),
+        json!({"count": -1}),
+        json!({"count": 1, "gender": "male"}),
+    ] {
+        let (status, resp) = post_surnames(body.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {resp}");
+        assert!(resp["error"].is_string(), "{body}: {resp}");
+    }
+}
+
+#[tokio::test]
+async fn surnames_require_api_key() {
+    let (status, _) = send_to("/surnames", r#"{"count": 1}"#, "application/json", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

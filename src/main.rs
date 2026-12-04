@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use name_generator::mcp::NameServer;
-use name_generator::{app, data::Dataset};
+use name_generator::{Data, app};
 use rmcp::ServiceExt;
 use tokio::signal;
 
@@ -27,7 +27,7 @@ async fn main() {
 }
 
 async fn serve_stdio() {
-    let server = NameServer::new(Arc::new(Dataset::embedded()))
+    let server = NameServer::new(Arc::new(Data::embedded()))
         .serve(rmcp::transport::stdio())
         .await
         .unwrap_or_else(|e| {
@@ -53,7 +53,7 @@ async fn serve_http() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"));
     println!("listening on http://{addr}");
-    axum::serve(listener, app(Dataset::embedded(), api_key))
+    axum::serve(listener, app(Data::embedded(), api_key))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");

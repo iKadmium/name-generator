@@ -1,9 +1,12 @@
 # name-generator
 
 An Axum API and MCP server that returns random first names for a given gender
-and birth year, optionally weighted by popularity, using the ONS
-[Top 100 baby names in England and Wales: historical data](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/livebirths/datasets/babynamesenglandandwalestop100babynameshistoricaldata)
-(1904–2024).
+and birth year, and random British surnames, optionally weighted by popularity.
+It uses two ONS datasets:
+
+- first names: [Top 100 baby names in England and Wales: historical data](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/livebirths/datasets/babynamesenglandandwalestop100babynameshistoricaldata)
+  (1904–2024)
+- surnames: [Baby surnames, births registered in each year, England and Wales: 1996 to 2025](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/livebirths/adhocs/3674babysurnamesbirthsregisteredineachyearenglandandwales1996to2025)
 
 ```sh
 API_KEY=secret cargo run     # REST + MCP over HTTP on 0.0.0.0:3000 (override with BIND_ADDR)
@@ -27,9 +30,12 @@ docker buildx build --platform linux/amd64,linux/arm64 .
 
 ## MCP
 
-The same name generation is available as an MCP tool, `generate_names`. Its
-arguments are the same as the `POST /names` body below, and it returns the
-same JSON as structured content.
+The same name generation is available as two MCP tools:
+
+- `generate_names` takes the same arguments as the `POST /names` body below
+- `generate_surnames` takes the same arguments as the `POST /surnames` body
+
+Each returns the same JSON as its REST endpoint, as structured content.
 
 ### Streamable HTTP
 
@@ -102,6 +108,25 @@ $ curl localhost:3000/names -H 'x-api-key: secret' -H 'content-type: application
 All returned names are distinct. Each name picked is added to the forbidden
 list before the next person's name is drawn, across genders and years.
 
+### `POST /surnames`
+
+```sh
+$ curl localhost:3000/surnames -H 'x-api-key: secret' -H 'content-type: application/json' -d '{
+    "count": 3,
+    "forbidden": ["Smith"]
+  }'
+{"surnames":["Hopkin","Trinder","Allman"]}
+```
+
+| field       | required | notes                                                           |
+|-------------|----------|-----------------------------------------------------------------|
+| `count`     | yes      | 1–100 surnames to return                                        |
+| `forbidden` | no       | surnames to exclude (case-insensitive)                          |
+| `weighted`  | no       | `true` to weight surnames by popularity; default `false` (uniform) |
+
+All returned surnames are distinct. Surnames are separate from first names, so
+pair the two calls to make full names.
+
 ### Errors
 
 Errors return JSON `{"error": "..."}`:
@@ -109,8 +134,8 @@ Errors return JSON `{"error": "..."}`:
 - `401` when the `X-API-Key` header is missing or wrong
 - `400` for malformed JSON
 - `415` when the `Content-Type` isn't `application/json`
-- `422` when fields are missing or invalid, or the forbidden list leaves no
-  names for a person
+- `422` when fields are missing or invalid, or the forbidden list leaves too
+  few names
 
 ## How the data is used
 
@@ -122,6 +147,26 @@ Errors return JSON `{"error": "..."}`:
   equally likely. With `"weighted": true`, names are weighted by popularity.
   The dataset gives ranks, not counts, so weighting uses Zipf's law,
   `weight = 1 / rank`: the #1 name is 100× as likely as the #100 name.
+
+### Surnames
+
+- **Source**: the surname of every baby registered in England and Wales from
+  1996 to 2025, with counts. The counts are summed over all 30 years and the
+  5,000 most common surnames are kept (about 78% of babies). They run from
+  Smith (about 180,000 births) to names with about 450 each.
+- **Who it represents**: babies born recently in England and Wales, so it
+  reflects modern Britain: Khan, Patel, Singh and Ahmed are in the top 50.
+  It doesn't change by birth year. Scotland and Northern Ireland are not
+  included: Scotland's records office publishes only a top 20 each year.
+  Most common Scottish names (Campbell, Stewart, Macdonald, ...) are in the
+  list anyway.
+- **Weighting**: off by default, so each of the 5,000 surnames is equally
+  likely. With `"weighted": true`, surnames are weighted by their actual
+  counts, so Smith is about 400× as likely as the rarest.
+- **Spelling**: the ONS lists exact spellings in upper case. They are converted
+  to title case, with `Mc` and `O'` names capitalised as McDonald and
+  O'Brien. Spellings that only differ by apostrophe encoding (`O`NEILL`,
+  `O?NEILL`) are merged.
 
 ## Data pipeline
 
@@ -135,3 +180,10 @@ python3 scripts/convert_xlsx.py historicalnames2024.xlsx > data/names.csv
 
 The script trims trailing whitespace from names, skips blank cells, and keeps
 tied ranks (e.g. 2004 boys has two names at rank 100).
+
+`data/surnames.csv` (`name,count`, most common first) is generated the same
+way from the ONS surnames workbook:
+
+```sh
+python3 scripts/convert_surnames_xlsx.py surnames1996to2025.xlsx > data/surnames.csv
+```

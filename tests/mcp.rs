@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use name_generator::{API_KEY_HEADER, app, data::Dataset};
+use name_generator::{API_KEY_HEADER, Data, app};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -22,7 +22,7 @@ async fn mcp_http(msg: Value, api_key: Option<&str>) -> (StatusCode, Value) {
         req = req.header(API_KEY_HEADER, key);
     }
     let req = req.body(Body::from(msg.to_string())).unwrap();
-    let res = app(Dataset::embedded(), KEY.into())
+    let res = app(Data::embedded(), KEY.into())
         .oneshot(req)
         .await
         .unwrap();
@@ -34,11 +34,15 @@ async fn mcp_http(msg: Value, api_key: Option<&str>) -> (StatusCode, Value) {
 }
 
 fn call(id: u64, arguments: Value) -> Value {
+    call_tool(id, "generate_names", arguments)
+}
+
+fn call_tool(id: u64, tool: &str, arguments: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
         "method": "tools/call",
-        "params": {"name": "generate_names", "arguments": arguments},
+        "params": {"name": tool, "arguments": arguments},
     })
 }
 
@@ -81,8 +85,13 @@ async fn http_initialize_and_list_tools() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let tools = body["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "generate_names");
+    let mut tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    tool_names.sort();
+    assert_eq!(tool_names, ["generate_names", "generate_surnames"]);
+    let tools: Vec<&Value> = tools
+        .iter()
+        .filter(|t| t["name"] == "generate_names")
+        .collect();
     let props = &tools[0]["inputSchema"]["properties"];
     assert!(
         props["people"].is_object() && props["forbidden"].is_object(),
@@ -135,6 +144,37 @@ async fn http_call_tool_errors() {
         assert_eq!(status, StatusCode::OK, "{args}: {body}");
         assert_eq!(body["result"]["isError"], true, "{args}: {body}");
     }
+}
+
+#[tokio::test]
+async fn http_call_surnames_tool() {
+    let (status, body) = mcp_http(
+        call_tool(
+            5,
+            "generate_surnames",
+            json!({"count": 10, "forbidden": ["Smith"], "weighted": true}),
+        ),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result = &body["result"];
+    assert_eq!(result["isError"], false, "{body}");
+    let surnames: Vec<&str> = result["structuredContent"]["surnames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert_eq!(surnames.len(), 10);
+    assert!(!surnames.contains(&"Smith"));
+
+    let (_, body) = mcp_http(
+        call_tool(6, "generate_surnames", json!({"count": 0})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
 }
 
 #[test]
